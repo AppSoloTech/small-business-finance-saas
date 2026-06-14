@@ -155,3 +155,6 @@ server/uploads/*
 # OS / editor cruft
 .DS_Store
 Thumbs.db
+
+# Claude Code: keep local agent config out of the repo
+.claude/
