@@ -5,10 +5,24 @@
   "description": "Backend for the small-business expense-tracking SaaS",
   "type": "module",
   "scripts": {
-    "db:smoke": "node scripts/db-smoke-test.js"
+    "build": "tsc -p tsconfig.json",
+    "dev": "node --watch src/index.ts",
+    "start": "node src/index.ts",
+    "migrate:up": "node scripts/migrate.ts up",
+    "migrate:down": "node scripts/migrate.ts down",
+    "seed": "node scripts/seed.ts",
+    "db:smoke": "node scripts/db-smoke-test.ts",
+    "test": "node --test test/phase1.test.ts"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
-    "pg": "^8.12.0"
+    "express": "^4.21.2",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.2"
   }
 }

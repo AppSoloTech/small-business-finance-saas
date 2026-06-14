@@ -1,0 +1,124 @@
+// Tenant-scoped data access. This is the per-tenant isolation seam: domain code
+// must go through tenantScope(tenantId), and every query here filters by that
+// tenant_id. There is no method that returns another tenant's rows. (The .env
+// role is the postgres superuser, which bypasses RLS, so isolation is enforced
+// here in the access layer rather than via row-level security.)
+import type { Pool, PoolClient } from 'pg';
+
+type Db = Pool | PoolClient;
+
+export interface Tenant {
+  id: string;
+  name: string;
+  created_at: Date;
+}
+
+export interface Category {
+  id: string;
+  tenant_id: string;
+  name: string;
+  is_default: boolean;
+  created_at: Date;
+}
+
+export interface Expense {
+  id: string;
+  tenant_id: string;
+  category_id: string | null;
+  expense_date: string;
+  amount: string;
+  vendor: string | null;
+  payment_method: string | null;
+  notes: string | null;
+  tax_year: number;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface NewExpense {
+  expense_date: string;
+  amount: number | string;
+  category_id?: string | null;
+  vendor?: string | null;
+  payment_method?: string | null;
+  notes?: string | null;
+}
+
+// Tenants are the isolation root, so creation lives outside any single scope.
+export async function createTenant(db: Db, name: string): Promise<Tenant> {
+  const r = await db.query<Tenant>('INSERT INTO tenants(name) VALUES ($1) RETURNING *', [name]);
+  return r.rows[0];
+}
+
+export async function getTenantByName(db: Db, name: string): Promise<Tenant | undefined> {
+  const r = await db.query<Tenant>('SELECT * FROM tenants WHERE name = $1', [name]);
+  return r.rows[0];
+}
+
+export function tenantScope(db: Db, tenantId: string) {
+  return {
+    async listCategories(): Promise<Category[]> {
+      const r = await db.query<Category>(
+        'SELECT * FROM categories WHERE tenant_id = $1 ORDER BY name',
+        [tenantId],
+      );
+      return r.rows;
+    },
+
+    async createCategory(name: string, isDefault = false): Promise<Category> {
+      const r = await db.query<Category>(
+        'INSERT INTO categories(tenant_id, name, is_default) VALUES ($1, $2, $3) RETURNING *',
+        [tenantId, name, isDefault],
+      );
+      return r.rows[0];
+    },
+
+    async listExpenses(): Promise<Expense[]> {
+      const r = await db.query<Expense>(
+        'SELECT * FROM expenses WHERE tenant_id = $1 ORDER BY expense_date DESC, created_at DESC',
+        [tenantId],
+      );
+      return r.rows;
+    },
+
+    async getExpense(id: string): Promise<Expense | undefined> {
+      const r = await db.query<Expense>(
+        'SELECT * FROM expenses WHERE tenant_id = $1 AND id = $2',
+        [tenantId, id],
+      );
+      return r.rows[0];
+    },
+
+    async createExpense(input: NewExpense): Promise<Expense> {
+      // Enforce that any assigned category belongs to THIS tenant; never trust a
+      // caller-supplied category_id to be in-tenant.
+      if (input.category_id != null) {
+        const c = await db.query(
+          'SELECT 1 FROM categories WHERE tenant_id = $1 AND id = $2',
+          [tenantId, input.category_id],
+        );
+        if (c.rowCount === 0) {
+          throw new Error('category_id does not belong to this tenant');
+        }
+      }
+      const r = await db.query<Expense>(
+        `INSERT INTO expenses
+           (tenant_id, category_id, expense_date, amount, vendor, payment_method, notes)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [
+          tenantId,
+          input.category_id ?? null,
+          input.expense_date,
+          input.amount,
+          input.vendor ?? null,
+          input.payment_method ?? null,
+          input.notes ?? null,
+        ],
+      );
+      return r.rows[0];
+    },
+  };
+}
+
+export type TenantRepository = ReturnType<typeof tenantScope>;
