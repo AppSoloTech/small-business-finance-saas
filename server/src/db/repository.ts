@@ -68,6 +68,48 @@ export interface NewExpense {
   notes?: string | null;
 }
 
+// Combinable expense filters (all optional, AND-ed together).
+export interface ExpenseFilters {
+  missingDocs?: boolean;
+  taxYear?: number;
+  categoryId?: string;
+  vendor?: string;
+}
+
+// One row of the accountant-ready export, with the category name resolved.
+export interface ExpenseReportRow {
+  id: string;
+  expense_date: string;
+  vendor: string | null;
+  category_name: string | null;
+  payment_method: string | null;
+  amount: string;
+  tax_year: number;
+  notes: string | null;
+  has_documents: boolean;
+}
+
+export interface CategorySummary {
+  category_id: string | null;
+  category_name: string;
+  total: string;
+  count: number;
+}
+
+export interface VendorSummary {
+  vendor: string;
+  total: string;
+  count: number;
+}
+
+export interface ExpenseSummary {
+  tax_year: number;
+  total: string;
+  count: number;
+  by_category: CategorySummary[];
+  by_vendor: VendorSummary[];
+}
+
 // Partial update: only the provided fields are changed. category_id can be set
 // to null to clear an assignment.
 export interface ExpensePatch {
@@ -126,17 +168,83 @@ export function tenantScope(db: Db, tenantId: string) {
       return r.rows[0];
     },
 
-    async listExpenses(opts: { missingDocs?: boolean } = {}): Promise<ExpenseWithFlags[]> {
+    async listExpenses(opts: ExpenseFilters = {}): Promise<ExpenseWithFlags[]> {
       const where = ['e.tenant_id = $1'];
+      const values: unknown[] = [tenantId];
       if (opts.missingDocs) where.push(`NOT ${DOC_EXISTS}`);
+      if (opts.taxYear !== undefined) {
+        values.push(opts.taxYear);
+        where.push(`e.tax_year = $${values.length}`);
+      }
+      if (opts.categoryId !== undefined) {
+        values.push(opts.categoryId);
+        where.push(`e.category_id = $${values.length}`);
+      }
+      if (opts.vendor !== undefined) {
+        values.push(`%${opts.vendor}%`);
+        where.push(`e.vendor ILIKE $${values.length}`);
+      }
       const r = await db.query(
         `SELECT e.*, ${DOC_EXISTS} AS has_documents
            FROM expenses e
           WHERE ${where.join(' AND ')}
           ORDER BY e.expense_date DESC, e.created_at DESC`,
-        [tenantId],
+        values,
       );
       return r.rows.map(withFlags);
+    },
+
+    // Expenses for a tax year with category name resolved, for CSV/PDF export.
+    async reportRows(taxYear: number): Promise<ExpenseReportRow[]> {
+      const r = await db.query<ExpenseReportRow>(
+        `SELECT e.id, e.expense_date, e.vendor, c.name AS category_name,
+                e.payment_method, e.amount, e.tax_year, e.notes,
+                ${DOC_EXISTS} AS has_documents
+           FROM expenses e
+           LEFT JOIN categories c ON c.id = e.category_id AND c.tenant_id = e.tenant_id
+          WHERE e.tenant_id = $1 AND e.tax_year = $2
+          ORDER BY e.expense_date, e.created_at`,
+        [tenantId, taxYear],
+      );
+      return r.rows;
+    },
+
+    // Grouped totals for a tax year (by category and by vendor) + grand total.
+    async summary(taxYear: number): Promise<ExpenseSummary> {
+      const byCategory = await db.query<CategorySummary>(
+        `SELECT e.category_id,
+                COALESCE(c.name, 'Uncategorized') AS category_name,
+                COALESCE(SUM(e.amount), 0)::text AS total,
+                COUNT(*)::int AS count
+           FROM expenses e
+           LEFT JOIN categories c ON c.id = e.category_id AND c.tenant_id = e.tenant_id
+          WHERE e.tenant_id = $1 AND e.tax_year = $2
+          GROUP BY e.category_id, c.name
+          ORDER BY SUM(e.amount) DESC NULLS LAST`,
+        [tenantId, taxYear],
+      );
+      const byVendor = await db.query<VendorSummary>(
+        `SELECT COALESCE(NULLIF(e.vendor, ''), 'Unknown') AS vendor,
+                COALESCE(SUM(e.amount), 0)::text AS total,
+                COUNT(*)::int AS count
+           FROM expenses e
+          WHERE e.tenant_id = $1 AND e.tax_year = $2
+          GROUP BY COALESCE(NULLIF(e.vendor, ''), 'Unknown')
+          ORDER BY SUM(e.amount) DESC NULLS LAST`,
+        [tenantId, taxYear],
+      );
+      const grand = await db.query<{ total: string; count: number }>(
+        `SELECT COALESCE(SUM(amount), 0)::text AS total, COUNT(*)::int AS count
+           FROM expenses WHERE tenant_id = $1 AND tax_year = $2`,
+        [tenantId, taxYear],
+      );
+      return {
+        tax_year: taxYear,
+        total: grand.rows[0].total,
+        count: grand.rows[0].count,
+        by_category: byCategory.rows,
+        by_vendor: byVendor.rows,
+      };
     },
 
     async getExpense(id: string): Promise<ExpenseWithFlags | undefined> {
