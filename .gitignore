@@ -141,3 +141,17 @@ dist
 vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
+
+
+# --- Project-specific ---
+# Local uploaded documents (receipts/invoices) — never commit; lives in blob storage in prod
+server/uploads/*
+!server/uploads/.gitkeep
+
+# Local receipts / test files (per CLAUDE.md: real receipts & test files never committed)
+/receipts/
+*.local
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
