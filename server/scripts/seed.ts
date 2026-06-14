@@ -6,8 +6,11 @@ import { seedAppSolo } from '../src/db/seed.ts';
 const pool = createPool();
 
 try {
-  const { tenant, inserted } = await seedAppSolo(pool);
-  console.log(`✅ seeded tenant "${tenant.name}" (${tenant.id}); added ${inserted} default categories`);
+  const { tenant, inserted, userCreated } = await seedAppSolo(pool);
+  console.log(
+    `✅ seeded tenant "${tenant.name}" (${tenant.id}); added ${inserted} default categories;` +
+      ` demo user ${userCreated ? 'created' : 'already present'}`,
+  );
 } catch (err) {
   console.error('❌ seed failed:', (err as Error).message);
   process.exitCode = 1;

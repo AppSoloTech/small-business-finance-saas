@@ -1,7 +1,8 @@
 import express from 'express';
 import { MulterError } from 'multer';
 import type { Pool } from 'pg';
-import { tenantContext } from './api/tenantContext.ts';
+import { authRouter } from './api/auth.ts';
+import { authMiddleware } from './api/authMiddleware.ts';
 import { expensesRouter } from './api/expenses.ts';
 import { categoriesRouter } from './api/categories.ts';
 import { documentsRouter } from './api/documents.ts';
@@ -27,8 +28,9 @@ export function createApp(pool: Pool, provider: StorageProvider = getStorageProv
     }
   });
 
-  // Everything under /api is tenant-scoped via the X-Tenant-Id header.
-  app.use('/api', tenantContext(pool));
+  // Login is public; everything else under /api requires a valid bearer token.
+  app.use('/api/auth', authRouter(pool));
+  app.use('/api', authMiddleware());
   app.use('/api/expenses', expensesRouter(pool, provider));
   app.use('/api/categories', categoriesRouter(pool));
   app.use('/api/documents', documentsRouter(pool, provider));

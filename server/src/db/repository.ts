@@ -13,6 +13,15 @@ export interface Tenant {
   created_at: Date;
 }
 
+export interface User {
+  id: string;
+  tenant_id: string;
+  email: string;
+  password_hash: string | null;
+  role: string;
+  created_at: Date;
+}
+
 export interface Category {
   id: string;
   tenant_id: string;
@@ -147,6 +156,25 @@ export async function createTenant(db: Db, name: string): Promise<Tenant> {
 
 export async function getTenantByName(db: Db, name: string): Promise<Tenant | undefined> {
   const r = await db.query<Tenant>('SELECT * FROM tenants WHERE name = $1', [name]);
+  return r.rows[0];
+}
+
+// Users are looked up before a tenant context exists (login), so these live
+// outside tenantScope.
+export async function createUser(
+  db: Db,
+  input: { tenantId: string; email: string; passwordHash: string; role?: string },
+): Promise<User> {
+  const r = await db.query<User>(
+    `INSERT INTO users(tenant_id, email, password_hash, role)
+     VALUES ($1, $2, $3, $4) RETURNING *`,
+    [input.tenantId, input.email, input.passwordHash, input.role ?? 'owner'],
+  );
+  return r.rows[0];
+}
+
+export async function getUserByEmail(db: Db, email: string): Promise<User | undefined> {
+  const r = await db.query<User>('SELECT * FROM users WHERE email = $1', [email]);
   return r.rows[0];
 }
 
