@@ -35,6 +35,30 @@ export interface Expense {
   updated_at: Date;
 }
 
+// Expense plus computed documentation flags (set on every expense response).
+export interface ExpenseWithFlags extends Expense {
+  has_documents: boolean;
+  missing_documentation: boolean;
+}
+
+export interface Document {
+  id: string;
+  tenant_id: string;
+  expense_id: string;
+  storage_key: string;
+  filename: string;
+  mimetype: string;
+  size_bytes: string;
+  uploaded_at: Date;
+}
+
+export interface NewDocument {
+  storage_key: string;
+  filename: string;
+  mimetype: string;
+  size_bytes: number;
+}
+
 export interface NewExpense {
   expense_date: string;
   amount: number | string;
@@ -102,23 +126,30 @@ export function tenantScope(db: Db, tenantId: string) {
       return r.rows[0];
     },
 
-    async listExpenses(): Promise<Expense[]> {
-      const r = await db.query<Expense>(
-        'SELECT * FROM expenses WHERE tenant_id = $1 ORDER BY expense_date DESC, created_at DESC',
+    async listExpenses(opts: { missingDocs?: boolean } = {}): Promise<ExpenseWithFlags[]> {
+      const where = ['e.tenant_id = $1'];
+      if (opts.missingDocs) where.push(`NOT ${DOC_EXISTS}`);
+      const r = await db.query(
+        `SELECT e.*, ${DOC_EXISTS} AS has_documents
+           FROM expenses e
+          WHERE ${where.join(' AND ')}
+          ORDER BY e.expense_date DESC, e.created_at DESC`,
         [tenantId],
       );
-      return r.rows;
+      return r.rows.map(withFlags);
     },
 
-    async getExpense(id: string): Promise<Expense | undefined> {
-      const r = await db.query<Expense>(
-        'SELECT * FROM expenses WHERE tenant_id = $1 AND id = $2',
+    async getExpense(id: string): Promise<ExpenseWithFlags | undefined> {
+      const r = await db.query(
+        `SELECT e.*, ${DOC_EXISTS} AS has_documents
+           FROM expenses e
+          WHERE e.tenant_id = $1 AND e.id = $2`,
         [tenantId, id],
       );
-      return r.rows[0];
+      return r.rows[0] ? withFlags(r.rows[0]) : undefined;
     },
 
-    async createExpense(input: NewExpense): Promise<Expense> {
+    async createExpense(input: NewExpense): Promise<ExpenseWithFlags> {
       // Enforce that any assigned category belongs to THIS tenant; never trust a
       // caller-supplied category_id to be in-tenant.
       if (input.category_id != null) {
@@ -139,12 +170,13 @@ export function tenantScope(db: Db, tenantId: string) {
           input.notes ?? null,
         ],
       );
-      return r.rows[0];
+      // A brand-new expense has no documents yet.
+      return withFlags({ ...r.rows[0], has_documents: false });
     },
 
     // Returns the updated row, or undefined if no expense with that id exists in
     // this tenant. Throws CategoryNotInTenantError for an out-of-tenant category.
-    async updateExpense(id: string, patch: ExpensePatch): Promise<Expense | undefined> {
+    async updateExpense(id: string, patch: ExpensePatch): Promise<ExpenseWithFlags | undefined> {
       if (patch.category_id != null) {
         await assertCategoryInTenant(db, tenantId, patch.category_id);
       }
@@ -168,7 +200,9 @@ export function tenantScope(db: Db, tenantId: string) {
          RETURNING *`,
         values,
       );
-      return r.rows[0];
+      if (!r.rows[0]) return undefined;
+      // Re-read the doc flag rather than guess it.
+      return this.getExpense(id);
     },
 
     // Returns true if a row was deleted (i.e. existed in this tenant).
@@ -179,7 +213,66 @@ export function tenantScope(db: Db, tenantId: string) {
       ]);
       return (r.rowCount ?? 0) > 0;
     },
+
+    // ---- Documents (always scoped to this tenant + the owning expense) ----
+
+    // Returns undefined if the expense isn't in this tenant (caller -> 404).
+    async addDocument(expenseId: string, doc: NewDocument): Promise<Document | undefined> {
+      const owns = await db.query('SELECT 1 FROM expenses WHERE tenant_id = $1 AND id = $2', [
+        tenantId,
+        expenseId,
+      ]);
+      if (owns.rowCount === 0) return undefined;
+      const r = await db.query<Document>(
+        `INSERT INTO documents
+           (tenant_id, expense_id, storage_key, filename, mimetype, size_bytes)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING *`,
+        [tenantId, expenseId, doc.storage_key, doc.filename, doc.mimetype, doc.size_bytes],
+      );
+      return r.rows[0];
+    },
+
+    // Returns undefined if the expense isn't in this tenant (caller -> 404).
+    async listDocuments(expenseId: string): Promise<Document[] | undefined> {
+      const owns = await db.query('SELECT 1 FROM expenses WHERE tenant_id = $1 AND id = $2', [
+        tenantId,
+        expenseId,
+      ]);
+      if (owns.rowCount === 0) return undefined;
+      const r = await db.query<Document>(
+        'SELECT * FROM documents WHERE tenant_id = $1 AND expense_id = $2 ORDER BY uploaded_at',
+        [tenantId, expenseId],
+      );
+      return r.rows;
+    },
+
+    async getDocument(id: string): Promise<Document | undefined> {
+      const r = await db.query<Document>(
+        'SELECT * FROM documents WHERE tenant_id = $1 AND id = $2',
+        [tenantId, id],
+      );
+      return r.rows[0];
+    },
+
+    // Deletes and returns the row (so the caller can remove the stored object),
+    // or undefined if it isn't in this tenant.
+    async deleteDocument(id: string): Promise<Document | undefined> {
+      const r = await db.query<Document>(
+        'DELETE FROM documents WHERE tenant_id = $1 AND id = $2 RETURNING *',
+        [tenantId, id],
+      );
+      return r.rows[0];
+    },
   };
+}
+
+// Whether the expense has at least one linked document (in the same tenant).
+const DOC_EXISTS =
+  'EXISTS (SELECT 1 FROM documents d WHERE d.expense_id = e.id AND d.tenant_id = e.tenant_id)';
+
+function withFlags(row: Expense & { has_documents: boolean }): ExpenseWithFlags {
+  return { ...row, missing_documentation: !row.has_documents };
 }
 
 async function assertCategoryInTenant(db: Db, tenantId: string, categoryId: string): Promise<void> {

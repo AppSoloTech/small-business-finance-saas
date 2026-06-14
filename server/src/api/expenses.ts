@@ -1,9 +1,16 @@
 import { Router } from 'express';
+import multer from 'multer';
 import type { Pool } from 'pg';
 import { tenantScope, CategoryNotInTenantError } from '../db/repository.ts';
+import type { StorageProvider } from '../storage/StorageProvider.ts';
 import { validateNewExpense, validateExpensePatch, isUuid } from './validate.ts';
 
-export function expensesRouter(pool: Pool): Router {
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024 }, // 25 MB
+});
+
+export function expensesRouter(pool: Pool, provider: StorageProvider): Router {
   const router = Router();
 
   router.post('/', async (req, res, next) => {
@@ -26,7 +33,8 @@ export function expensesRouter(pool: Pool): Router {
 
   router.get('/', async (req, res, next) => {
     try {
-      const expenses = await tenantScope(pool, req.tenantId).listExpenses();
+      const missingDocs = req.query.missing_docs === 'true';
+      const expenses = await tenantScope(pool, req.tenantId).listExpenses({ missingDocs });
       res.json(expenses);
     } catch (err) {
       next(err);
@@ -91,6 +99,59 @@ export function expensesRouter(pool: Pool): Router {
         return;
       }
       res.status(204).end();
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // ---- Documents attached to an expense ----
+
+  router.post('/:id/documents', upload.single('file'), async (req, res, next) => {
+    if (!isUuid(req.params.id)) {
+      res.status(404).json({ error: 'not found' });
+      return;
+    }
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: 'file is required (multipart field "file")' });
+      return;
+    }
+    try {
+      // Store bytes via the provider seam, never the filesystem directly.
+      const saved = await provider.save(file.buffer, {
+        filename: file.originalname,
+        mimetype: file.mimetype,
+      });
+      const doc = await tenantScope(pool, req.tenantId).addDocument(req.params.id, {
+        storage_key: saved.key,
+        filename: file.originalname,
+        mimetype: file.mimetype,
+        size_bytes: file.size,
+      });
+      if (!doc) {
+        // Expense isn't in this tenant — don't leave an orphaned object behind.
+        await provider.delete(saved.key);
+        res.status(404).json({ error: 'not found' });
+        return;
+      }
+      res.status(201).json(doc);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/:id/documents', async (req, res, next) => {
+    if (!isUuid(req.params.id)) {
+      res.status(404).json({ error: 'not found' });
+      return;
+    }
+    try {
+      const docs = await tenantScope(pool, req.tenantId).listDocuments(req.params.id);
+      if (!docs) {
+        res.status(404).json({ error: 'not found' });
+        return;
+      }
+      res.json(docs);
     } catch (err) {
       next(err);
     }

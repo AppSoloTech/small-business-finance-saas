@@ -1,12 +1,15 @@
 import express from 'express';
+import { MulterError } from 'multer';
 import type { Pool } from 'pg';
 import { tenantContext } from './api/tenantContext.ts';
 import { expensesRouter } from './api/expenses.ts';
 import { categoriesRouter } from './api/categories.ts';
+import { documentsRouter } from './api/documents.ts';
+import { getStorageProvider, type StorageProvider } from './storage/index.ts';
 
-// App factory so tests can inject a throwaway-DB pool. index.ts wires the real
-// .env pool.
-export function createApp(pool: Pool): express.Express {
+// App factory so tests can inject a throwaway-DB pool and a temp-dir storage
+// provider. index.ts wires the real .env pool and configured provider.
+export function createApp(pool: Pool, provider: StorageProvider = getStorageProvider()): express.Express {
   const app = express();
   app.use(express.json());
 
@@ -25,10 +28,11 @@ export function createApp(pool: Pool): express.Express {
 
   // Everything under /api is tenant-scoped via the X-Tenant-Id header.
   app.use('/api', tenantContext(pool));
-  app.use('/api/expenses', expensesRouter(pool));
+  app.use('/api/expenses', expensesRouter(pool, provider));
   app.use('/api/categories', categoriesRouter(pool));
+  app.use('/api/documents', documentsRouter(pool, provider));
 
-  // Malformed JSON bodies surface as 400 rather than 500.
+  // Malformed JSON and upload errors surface as 400 rather than 500.
   app.use(
     (
       err: Error & { status?: number; type?: string },
@@ -38,6 +42,10 @@ export function createApp(pool: Pool): express.Express {
     ) => {
       if (res.headersSent) {
         next(err);
+        return;
+      }
+      if (err instanceof MulterError) {
+        res.status(400).json({ error: err.message });
         return;
       }
       if (err.type === 'entity.parse.failed' || err.status === 400) {
