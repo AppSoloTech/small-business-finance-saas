@@ -5,6 +5,7 @@ import { tenantContext } from './api/tenantContext.ts';
 import { expensesRouter } from './api/expenses.ts';
 import { categoriesRouter } from './api/categories.ts';
 import { documentsRouter } from './api/documents.ts';
+import { reportsRouter } from './api/reports.ts';
 import { getStorageProvider, type StorageProvider } from './storage/index.ts';
 
 // App factory so tests can inject a throwaway-DB pool and a temp-dir storage
@@ -31,6 +32,7 @@ export function createApp(pool: Pool, provider: StorageProvider = getStorageProv
   app.use('/api/expenses', expensesRouter(pool, provider));
   app.use('/api/categories', categoriesRouter(pool));
   app.use('/api/documents', documentsRouter(pool, provider));
+  app.use('/api/reports', reportsRouter(pool));
 
   // Malformed JSON and upload errors surface as 400 rather than 500.
   app.use(

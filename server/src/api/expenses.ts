@@ -3,7 +3,8 @@ import multer from 'multer';
 import type { Pool } from 'pg';
 import { tenantScope, CategoryNotInTenantError } from '../db/repository.ts';
 import type { StorageProvider } from '../storage/StorageProvider.ts';
-import { validateNewExpense, validateExpensePatch, isUuid } from './validate.ts';
+import type { ExpenseFilters } from '../db/repository.ts';
+import { validateNewExpense, validateExpensePatch, isUuid, parseTaxYear } from './validate.ts';
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -32,9 +33,29 @@ export function expensesRouter(pool: Pool, provider: StorageProvider): Router {
   });
 
   router.get('/', async (req, res, next) => {
+    const filters: ExpenseFilters = { missingDocs: req.query.missing_docs === 'true' };
+
+    if (req.query.tax_year !== undefined) {
+      const taxYear = parseTaxYear(req.query.tax_year);
+      if (taxYear === null) {
+        res.status(400).json({ error: 'tax_year must be a 4-digit year' });
+        return;
+      }
+      filters.taxYear = taxYear;
+    }
+    if (req.query.category_id !== undefined) {
+      if (!isUuid(req.query.category_id)) {
+        res.status(400).json({ error: 'category_id must be a valid uuid' });
+        return;
+      }
+      filters.categoryId = req.query.category_id;
+    }
+    if (typeof req.query.vendor === 'string' && req.query.vendor !== '') {
+      filters.vendor = req.query.vendor;
+    }
+
     try {
-      const missingDocs = req.query.missing_docs === 'true';
-      const expenses = await tenantScope(pool, req.tenantId).listExpenses({ missingDocs });
+      const expenses = await tenantScope(pool, req.tenantId).listExpenses(filters);
       res.json(expenses);
     } catch (err) {
       next(err);

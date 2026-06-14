@@ -11,6 +11,13 @@ export function isUuid(v: unknown): v is string {
   return typeof v === 'string' && UUID_RE.test(v);
 }
 
+// Parse a tax-year query value to an int in a sane range, or null if invalid.
+export function parseTaxYear(v: unknown): number | null {
+  if (typeof v !== 'string' || !/^\d{4}$/.test(v)) return null;
+  const n = Number(v);
+  return n >= 1900 && n <= 2999 ? n : null;
+}
+
 function isValidDate(v: unknown): v is string {
   if (typeof v !== 'string' || !DATE_RE.test(v)) return false;
   const d = new Date(`${v}T00:00:00Z`);
