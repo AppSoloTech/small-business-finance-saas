@@ -44,6 +44,35 @@ export interface NewExpense {
   notes?: string | null;
 }
 
+// Partial update: only the provided fields are changed. category_id can be set
+// to null to clear an assignment.
+export interface ExpensePatch {
+  expense_date?: string;
+  amount?: number | string;
+  category_id?: string | null;
+  vendor?: string | null;
+  payment_method?: string | null;
+  notes?: string | null;
+}
+
+// Thrown when a caller tries to assign a category that isn't in their tenant.
+// Routes map this to HTTP 400.
+export class CategoryNotInTenantError extends Error {
+  constructor() {
+    super('category_id does not belong to this tenant');
+    this.name = 'CategoryNotInTenantError';
+  }
+}
+
+const UPDATABLE_COLUMNS = [
+  'expense_date',
+  'amount',
+  'category_id',
+  'vendor',
+  'payment_method',
+  'notes',
+] as const;
+
 // Tenants are the isolation root, so creation lives outside any single scope.
 export async function createTenant(db: Db, name: string): Promise<Tenant> {
   const r = await db.query<Tenant>('INSERT INTO tenants(name) VALUES ($1) RETURNING *', [name]);
@@ -93,13 +122,7 @@ export function tenantScope(db: Db, tenantId: string) {
       // Enforce that any assigned category belongs to THIS tenant; never trust a
       // caller-supplied category_id to be in-tenant.
       if (input.category_id != null) {
-        const c = await db.query(
-          'SELECT 1 FROM categories WHERE tenant_id = $1 AND id = $2',
-          [tenantId, input.category_id],
-        );
-        if (c.rowCount === 0) {
-          throw new Error('category_id does not belong to this tenant');
-        }
+        await assertCategoryInTenant(db, tenantId, input.category_id);
       }
       const r = await db.query<Expense>(
         `INSERT INTO expenses
@@ -118,7 +141,53 @@ export function tenantScope(db: Db, tenantId: string) {
       );
       return r.rows[0];
     },
+
+    // Returns the updated row, or undefined if no expense with that id exists in
+    // this tenant. Throws CategoryNotInTenantError for an out-of-tenant category.
+    async updateExpense(id: string, patch: ExpensePatch): Promise<Expense | undefined> {
+      if (patch.category_id != null) {
+        await assertCategoryInTenant(db, tenantId, patch.category_id);
+      }
+      const sets: string[] = [];
+      const values: unknown[] = [];
+      let i = 1;
+      for (const col of UPDATABLE_COLUMNS) {
+        if (col in patch) {
+          sets.push(`${col} = $${i++}`);
+          values.push(patch[col] ?? null);
+        }
+      }
+      if (sets.length === 0) {
+        // Nothing to change; return the current row (or undefined if not found).
+        return this.getExpense(id);
+      }
+      values.push(tenantId, id);
+      const r = await db.query<Expense>(
+        `UPDATE expenses SET ${sets.join(', ')}
+         WHERE tenant_id = $${i++} AND id = $${i}
+         RETURNING *`,
+        values,
+      );
+      return r.rows[0];
+    },
+
+    // Returns true if a row was deleted (i.e. existed in this tenant).
+    async deleteExpense(id: string): Promise<boolean> {
+      const r = await db.query('DELETE FROM expenses WHERE tenant_id = $1 AND id = $2', [
+        tenantId,
+        id,
+      ]);
+      return (r.rowCount ?? 0) > 0;
+    },
   };
+}
+
+async function assertCategoryInTenant(db: Db, tenantId: string, categoryId: string): Promise<void> {
+  const c = await db.query('SELECT 1 FROM categories WHERE tenant_id = $1 AND id = $2', [
+    tenantId,
+    categoryId,
+  ]);
+  if (c.rowCount === 0) throw new CategoryNotInTenantError();
 }
 
 export type TenantRepository = ReturnType<typeof tenantScope>;

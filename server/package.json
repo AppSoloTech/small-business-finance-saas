@@ -12,7 +12,7 @@
     "migrate:down": "node scripts/migrate.ts down",
     "seed": "node scripts/seed.ts",
     "db:smoke": "node scripts/db-smoke-test.ts",
-    "test": "node --test test/phase1.test.ts"
+    "test": "node --test test/*.test.ts"
   },
   "dependencies": {
     "dotenv": "^16.4.5",
