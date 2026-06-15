@@ -40,6 +40,14 @@ async function loginRaw(email: string, password: string): Promise<Response> {
   });
 }
 
+async function registerRaw(body: unknown): Promise<Response> {
+  return fetch(`${baseUrl}/api/auth/register`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+
 before(async () => {
   await withMaintenance(async (admin) => {
     await admin.query(`DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE)`);
@@ -93,6 +101,44 @@ test('login missing fields -> 400', async () => {
 test('protected route requires a token (401 without one)', async () => {
   const res = await fetch(`${baseUrl}/api/expenses`);
   assert.equal(res.status, 401);
+});
+
+test('register creates a new business + owner, seeds categories, and auto-logs in', async () => {
+  const res = await registerRaw({
+    businessName: 'New Biz LLC',
+    email: 'founder@newbiz.test',
+    password: 'supersecret',
+  });
+  assert.equal(res.status, 201);
+  const body = (await res.json()) as { token: string; user: { email: string; tenant_id: string } };
+  assert.ok(body.token);
+  assert.equal(body.user.email, 'founder@newbiz.test');
+
+  // The new tenant has the default categories seeded, visible via the token.
+  const cats = await fetch(`${baseUrl}/api/categories`, {
+    headers: { Authorization: `Bearer ${body.token}` },
+  });
+  assert.equal(cats.status, 200);
+  assert.ok(((await cats.json()) as unknown[]).length > 0);
+
+  // And the new credentials work for a normal login.
+  const relogin = await loginRaw('founder@newbiz.test', 'supersecret');
+  assert.equal(relogin.status, 200);
+});
+
+test('register rejects a duplicate email -> 409', async () => {
+  const res = await registerRaw({
+    businessName: 'Dupe Co',
+    email: userA.email, // already exists from before()
+    password: 'supersecret',
+  });
+  assert.equal(res.status, 409);
+});
+
+test('register validates input -> 400', async () => {
+  assert.equal((await registerRaw({ businessName: '', email: 'x@y.co', password: 'supersecret' })).status, 400);
+  assert.equal((await registerRaw({ businessName: 'X', email: 'not-an-email', password: 'supersecret' })).status, 400);
+  assert.equal((await registerRaw({ businessName: 'X', email: 'a2@b.co', password: 'short' })).status, 400);
 });
 
 test("a token only sees its own tenant's data", async () => {

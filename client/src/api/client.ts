@@ -52,6 +52,14 @@ export const api = {
     return request('/auth/login', { method: 'POST', json: { email, password } });
   },
 
+  async register(
+    businessName: string,
+    email: string,
+    password: string,
+  ): Promise<{ token: string; user: AuthUser }> {
+    return request('/auth/register', { method: 'POST', json: { businessName, email, password } });
+  },
+
   listCategories(): Promise<Category[]> {
     return request('/categories');
   },

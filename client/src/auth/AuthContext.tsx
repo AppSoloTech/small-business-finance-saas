@@ -7,6 +7,7 @@ interface AuthContextValue {
   user: AuthUser | null;
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
+  register: (businessName: string, email: string, password: string) => Promise<void>;
   logout: () => void;
 }
 
@@ -21,13 +22,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(u);
   };
 
+  const register = async (businessName: string, email: string, password: string) => {
+    const { token, user: u } = await api.register(businessName, email, password);
+    setSession(token, u);
+    setUser(u);
+  };
+
   const logout = () => {
     clearSession();
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, isAuthenticated: !!user, login, logout }}>
+    <AuthContext.Provider value={{ user, isAuthenticated: !!user, login, register, logout }}>
       {children}
     </AuthContext.Provider>
   );
