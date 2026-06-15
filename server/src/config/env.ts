@@ -28,6 +28,11 @@ export const env = {
   appPort: Number(process.env.PORT ?? 3000),
   storageDriver,
   localUploadDir,
+  // Secret for signing session tokens. Dev default; set APP_SECRET in prod.
+  appSecret: process.env.APP_SECRET ?? 'dev-insecure-secret-change-me',
+  // Demo seed user credentials (test data, not a real secret).
+  demoEmail: process.env.DEMO_EMAIL ?? 'owner@appsolo.test',
+  demoPassword: process.env.DEMO_PASSWORD ?? 'AppSolo!123',
 };
 
 // Connection config, optionally against a different database name (used by tests

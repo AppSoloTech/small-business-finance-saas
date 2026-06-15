@@ -11,6 +11,30 @@ export function isUuid(v: unknown): v is string {
   return typeof v === 'string' && UUID_RE.test(v);
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export interface RegistrationInput {
+  businessName: string;
+  email: string;
+  password: string;
+}
+
+// Validates a public registration payload.
+export function validateRegistration(body: unknown): Validated<RegistrationInput> {
+  const errors: string[] = [];
+  const b = (body ?? {}) as Record<string, unknown>;
+  const businessName = typeof b.businessName === 'string' ? b.businessName.trim() : '';
+  const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+  const password = typeof b.password === 'string' ? b.password : '';
+
+  if (!businessName) errors.push('businessName is required');
+  if (!EMAIL_RE.test(email)) errors.push('a valid email is required');
+  if (password.length < 8) errors.push('password must be at least 8 characters');
+
+  if (errors.length) return { ok: false, errors };
+  return { ok: true, value: { businessName, email, password } };
+}
+
 // Parse a tax-year query value to an int in a sane range, or null if invalid.
 export function parseTaxYear(v: unknown): number | null {
   if (typeof v !== 'string' || !/^\d{4}$/.test(v)) return null;

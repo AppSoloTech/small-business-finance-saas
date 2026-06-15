@@ -1,7 +1,9 @@
 // Default, tax-relevant expense categories. Seeded per-tenant and editable by
 // the user afterwards (categories are user-editable per project conventions).
 import type { Pool, PoolClient } from 'pg';
-import { createTenant, getTenantByName, type Tenant } from './repository.ts';
+import { createTenant, getTenantByName, getUserByEmail, createUser, type Tenant } from './repository.ts';
+import { hashPassword } from '../auth/password.ts';
+import { env } from '../config/env.ts';
 
 type Db = Pool | PoolClient;
 
@@ -38,10 +40,23 @@ export async function seedDefaultCategories(db: Db, tenantId: string): Promise<n
   return inserted;
 }
 
-// Idempotent demo seed: ensures the AppSolo LLC tenant exists with defaults.
-export async function seedAppSolo(db: Db): Promise<{ tenant: Tenant; inserted: number }> {
+// Idempotent: ensures a demo user exists for the tenant. Returns true if created.
+export async function seedDemoUser(db: Db, tenantId: string): Promise<boolean> {
+  const existing = await getUserByEmail(db, env.demoEmail);
+  if (existing) return false;
+  const passwordHash = await hashPassword(env.demoPassword);
+  await createUser(db, { tenantId, email: env.demoEmail, passwordHash, role: 'owner' });
+  return true;
+}
+
+// Idempotent demo seed: ensures the AppSolo LLC tenant exists with defaults and
+// a login user.
+export async function seedAppSolo(
+  db: Db,
+): Promise<{ tenant: Tenant; inserted: number; userCreated: boolean }> {
   const existing = await getTenantByName(db, 'AppSolo LLC');
   const tenant = existing ?? (await createTenant(db, 'AppSolo LLC'));
   const inserted = await seedDefaultCategories(db, tenant.id);
-  return { tenant, inserted };
+  const userCreated = await seedDemoUser(db, tenant.id);
+  return { tenant, inserted, userCreated };
 }
